@@ -1,0 +1,22 @@
+name: Cancel stuck Pages deployment
+
+# Run manually when a deploy fails with "due to in progress deployment. Please cancel <sha> first".
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Commit SHA of the stuck deployment (from the error message)'
+        required: true
+
+permissions:
+  pages: write
+
+jobs:
+  cancel:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh api -X POST "repos/$REPO/pages/deployments/$SHA/cancel" && echo "Cancelled $SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
