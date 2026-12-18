@@ -3,7 +3,7 @@ import test from 'node:test'
 import { contextFor, demoAgent } from '../src/agent.ts'
 import { brief, remoteAgent, screen } from '../src/llmAgent.ts'
 import { initial, loadSession } from '../src/session.ts'
-import worker, { SYSTEM_PROMPT } from '../worker/coach-worker.js'
+import worker, { OFF_TOPIC, SYSTEM_PROMPT } from '../worker/coach-worker.js'
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
 
@@ -85,6 +85,13 @@ test('relay worker checks origin, input and key, then calls Groq with the key on
     const sentBody = JSON.parse(String(upstream?.init.body))
     assert.equal(sentBody.messages[0].content, SYSTEM_PROMPT)
     assert.equal(sentBody.reasoning_effort, 'low')
+    assert.match(sentBody.messages[1].content, /학생의 방금 메시지: \(없음/)
+    assert.ok(screen(`${OFF_TOPIC} 지금 떠올린 생각을 확인하려면 어떤 자료나 실험이 필요할까요?`))
+    const asked = JSON.stringify({ situation: '기본 질문?', brief: { 단계: '결과 검증', 학생메시지: '이상기체방정식 설명해 줘' } })
+    await call({ method: 'POST', body: asked, ip: '3.3.3.3' })
+    const user = JSON.parse(String(upstream?.init.body)).messages[1].content
+    assert.match(user, /학생의 방금 메시지: 이상기체방정식 설명해 줘/)
+    assert.doesNotMatch(user.split('학생 활동 기록')[1], /이상기체/)
     assert.doesNotMatch(await (await call({ method: 'POST', body })).text(), /test-key/)
     const statuses = []
     for (let i = 0; i < 22; i++) statuses.push((await call({ method: 'POST', body, ip: '9.9.9.9' })).status)
