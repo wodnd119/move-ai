@@ -8,7 +8,7 @@ import { Activity, Written, type DialogName } from './Activity.tsx'
 import { CityMap } from './CityMap.tsx'
 import { Preview } from './Designer.tsx'
 import { Comparison, HistoryView, Status } from './Results.tsx'
-import { contextFor, demoAgent, introductions, surveyPrompt, type Agent } from './agent.ts'
+import { coachTurn, contextFor, demoAgent, introductions, surveyPrompt, type Agent } from './agent.ts'
 import { budget, buildCity, type Change } from './city.ts'
 import { format, shortest } from './engine.ts'
 import {
@@ -198,7 +198,8 @@ export default function App({ agent = demoAgent, remote }: { agent?: Agent; remo
     const context = contextFor(latest.current, message)
     const ask = async (from: Agent): Promise<Message> => {
       const answer = await from.prompt(context)
-      return { role: 'coach', ...typeof answer === 'string' ? { text: answer } : answer }
+      const { key, level } = coachTurn(context)
+      return { role: 'coach', key, level, ...typeof answer === 'string' ? { text: answer } : answer }
     }
     setThinking(true)
     try {
@@ -225,7 +226,7 @@ export default function App({ agent = demoAgent, remote }: { agent?: Agent; remo
     request.current++
     setThinking(false)
     if (stage !== 4) selectRoad(null)
-    update({ stage, messages: [...s.messages, { role: 'coach', text: introductions[stage] }] })
+    update({ stage, messages: [...s.messages, { role: 'coach', text: introductions[stage], key: `intro-${stage}` }] })
   }
   function run(changes?: Change[]) {
     try {

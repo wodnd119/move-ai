@@ -1,10 +1,8 @@
 import { places, roads } from './city.ts'
 import { describe, formula, travelers, walkerNames, walkers, type Summary } from './engine.ts'
-import { demoAgent, type AgentContext, type Reply } from './agent.ts'
+import { coachTurn, isHelp, stuckWords, type AgentContext, type Reply } from './agent.ts'
 import { steps } from './session.ts'
 
-// Buttons with fixed explanations; no need to call the AI for these.
-const fixed = new Set(['도로 정보 보는 법', '그래프란?'])
 const clip = (text: string, max = 300) => text.trim().slice(0, max)
 
 function route(s: Summary) {
@@ -17,9 +15,10 @@ function route(s: Summary) {
 }
 
 // Only a compact, de-identified summary of the activity leaves the browser.
-export function brief(ctx: AgentContext) {
+export function brief(ctx: AgentContext, level = coachTurn(ctx).level) {
   const { result } = ctx
   return {
+    스캐폴드단계: level, 막힘표현: !!ctx.message && stuckWords.test(ctx.message),
     단계: steps[ctx.stage], 이동자: travelers[ctx.traveler].name, 필수조건: travelers[ctx.traveler].required,
     학생규칙: ctx.rules.map(r => describe(r)), 비용함수: formula(ctx.terms), 시설개선: ctx.improved,
     결과: result && {
@@ -54,14 +53,14 @@ export function remoteAgent(url: string, request: typeof fetch = (...args) => fe
   return {
     label: 'AI 탐구 코치 · Groq',
     async prompt(ctx): Promise<Reply> {
-      const situation = demoAgent.prompt(ctx)
-      if (ctx.message && fixed.has(ctx.message)) return { text: situation, source: 'rule' }
+      const { question: situation, level } = coachTurn(ctx)
+      if (isHelp(ctx.message)) return { text: situation, source: 'rule' }
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), timeout)
       try {
         const response = await request(url, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-          body: JSON.stringify({ situation, brief: brief(ctx) }),
+          body: JSON.stringify({ situation, brief: brief(ctx, level) }),
         })
         if (!response.ok) throw new Error(`AI 코치 응답 오류 (${response.status})`)
         const text = screen((await response.json())?.text)

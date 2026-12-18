@@ -21,7 +21,8 @@ export type Experiment = {
   before: Result | null
 }
 // source: who wrote a coach message; 'fallback' means the AI failed and a rule-based question was used.
-export type Message = { role: 'coach' | 'student'; text: string; source?: 'ai' | 'rule' | 'fallback' }
+// key/level: the coach situation and scaffold level, used to step up one level when the same situation repeats.
+export type Message = { role: 'coach' | 'student'; text: string; source?: 'ai' | 'rule' | 'fallback'; key?: string; level?: 1 | 2 | 3 }
 export type Session = {
   stage: number
   setup: Setup

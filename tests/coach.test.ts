@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { contextFor, demoAgent } from '../src/agent.ts'
+import { coachTurn, contextFor, demoAgent, introductions } from '../src/agent.ts'
 import { brief, remoteAgent, screen } from '../src/llmAgent.ts'
-import { initial, loadSession } from '../src/session.ts'
+import { experiment, initial, loadSession, type Session } from '../src/session.ts'
 import worker, { OFF_TOPIC, SYSTEM_PROMPT } from '../worker/coach-worker.js'
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
@@ -101,4 +101,25 @@ test('relay worker checks origin, input and key, then calls Groq with the key on
   } finally {
     globalThis.fetch = real
   }
+})
+
+test('scaffold rises when the same situation repeats, the student is stuck, or the same violation recurs', () => {
+  const s = initial()
+  assert.deepEqual(coachTurn(contextFor(s)), { key: 'intro-0', level: 1, question: introductions[0] })
+  const asked = (key: string, level?: 1 | 2 | 3): Session => ({ ...s, messages: [{ role: 'coach', text: '', key, level }, { role: 'student', text: '음' }] })
+  assert.equal(coachTurn(contextFor(asked('intro-0'))).level, 2)
+  assert.match(demoAgent.prompt(contextFor(asked('intro-0'))), /도로를 하나 눌러/)
+  assert.equal(coachTurn(contextFor(asked('intro-0', 3))).level, 3)
+  assert.equal(coachTurn(contextFor(asked('think'))).level, 1)
+  assert.deepEqual(coachTurn(contextFor(s, '잘 모르겠어요')), { key: 'think', level: 2, question: coachTurn(contextFor(s, '잘 모르겠어요')).question })
+  // Being stuck in a repeated situation still moves up only one level.
+  assert.equal(coachTurn(contextFor(asked('think', 1), '모르겠어요')).level, 2)
+  assert.equal(coachTurn(contextFor(asked('think', 2), '모르겠어요')).level, 3)
+  assert.equal(coachTurn(contextFor(s, '그래프란?')).level, 1)
+
+  const first = { ...s, history: [experiment(s, [])], current: 0 }
+  assert.equal(coachTurn(contextFor(first)).level, 1)
+  const again = { ...first, history: [...first.history, experiment(first, [])], current: 1 }
+  assert.deepEqual([coachTurn(contextFor(again)).key, coachTurn(contextFor(again)).level], ['distance-only', 2])
+  assert.equal(brief(contextFor(again)).스캐폴드단계, 2)
 })
