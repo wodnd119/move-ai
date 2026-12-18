@@ -1,7 +1,15 @@
 import { budget, buildCity, destination, roads, start, type Change, type Road } from './city.ts'
 import { analyze, crossCheck, type Result, type Setup } from './engine.ts'
+import { residentIds, type ResidentId } from './residents.ts'
 
 export const steps = ['도시 탐색', '이동 조건', '알고리즘 설계', '결과 검증', '도시 개선', '탐구 성찰']
+// The 1st-lesson trial sits before 01 as stage -1, so the stage numbers of 01~06 stay unchanged.
+export const TRIAL = -1
+export const lessons = ['2차시', '2차시', '3차시', '4차시', '5차시', '5차시']
+export const predictionFields = ['좋은 경로란 어떤 경로일까?', '추천할 경로(A~D)', '추천 이유', '예상 결과']
+export const wrapFields = ['확인한 사실', '발견한 문제', '해결하고 싶은 문제', '필요한 정보']
+// tested: the prediction is locked and the route was tested; compare: route letter shown in the class comparison ('' before it).
+export type TrialRecord = { prediction: string[]; group: ResidentId | ''; tested: boolean; compare: string; wrap: string[] }
 export const inquiryFields = [
   '지도에서 발견한 문제', '내가 해결하고 싶은 문제', '어떤 이동 조건을 중요하게 생각하는가?', '예상되는 결과와 그 이유',
 ]
@@ -35,14 +43,16 @@ export type Session = {
   messages: Message[]
   surveyed: boolean
   aiCoach: boolean
+  trial: TrialRecord
 }
 
 export function initial(): Session {
   return {
-    stage: 0,
+    stage: TRIAL,
     setup: { from: start, to: destination, traveler: 'chair', rules: [], terms: [{ factor: 'distance', weight: '1' }] },
     inquiry: inquiryFields.map(() => ''), rationale: '', reflection: reflectionFields.map(() => ''),
     changes: [], history: [], current: null, messages: [], surveyed: false, aiCoach: false,
+    trial: { prediction: predictionFields.map(() => ''), group: '', tested: false, compare: '', wrap: wrapFields.map(() => '') },
   }
 }
 export function configure(s: Session, setup: Partial<Setup>): Session {
@@ -73,7 +83,17 @@ function normalize(s: Session): Session {
     backfill(e.before, roads)
   }
   const surveyed = typeof s.surveyed === 'boolean' ? s.surveyed : history.length > 0
-  return { ...s, history, surveyed, aiCoach: s.aiCoach === true, inquiry: fit(s.inquiry, inquiryFields), reflection: fit(s.reflection, reflectionFields) }
+  const t: Partial<TrialRecord> = s.trial && typeof s.trial === 'object' ? s.trial : {}
+  const trial: TrialRecord = {
+    prediction: fit(t.prediction, predictionFields), wrap: fit(t.wrap, wrapFields),
+    group: residentIds.includes(t.group as ResidentId) ? t.group as ResidentId : '',
+    tested: t.tested === true, compare: typeof t.compare === 'string' && /^[A-D]$/.test(t.compare) ? t.compare : '',
+  }
+  if (!trial.group || !trial.prediction[1]) Object.assign(trial, { tested: false, compare: '' })
+  return {
+    ...s, history, surveyed, trial, aiCoach: s.aiCoach === true,
+    inquiry: fit(s.inquiry, inquiryFields), reflection: fit(s.reflection, reflectionFields),
+  }
 }
 
 const key = 'move-ai.v1'
@@ -83,7 +103,7 @@ export function loadSession() {
     if (raw) {
       const s = normalize(JSON.parse(raw))
       buildCity(s.changes)
-      if (!steps[s.stage] || !Array.isArray(s.history) || !Array.isArray(s.setup.rules)) throw new Error('저장 형식 오류')
+      if ((!steps[s.stage] && s.stage !== TRIAL) || !Array.isArray(s.history) || !Array.isArray(s.setup.rules)) throw new Error('저장 형식 오류')
       return { session: s, error: '' }
     }
   } catch {

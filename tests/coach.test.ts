@@ -5,6 +5,9 @@ import { brief, remoteAgent, screen } from '../src/llmAgent.ts'
 import { experiment, initial, loadSession, type Session } from '../src/session.ts'
 import worker, { OFF_TOPIC, SYSTEM_PROMPT } from '../worker/coach-worker.js'
 
+// New sessions open on the 00 trial; most coach tests are about the 01~06 inquiry stages.
+const study = (): Session => ({ ...initial(), stage: 0 })
+
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
 
 test('screen keeps short Korean questions and rejects answers or value judgements', () => {
@@ -23,7 +26,7 @@ test('remote agent sends a compact brief and falls back to fixed help without ca
     sent.push({ url: String(url), body: JSON.parse(String(init?.body)) })
     return ok({ text: '이 결과가 누구에게 어떤 의미일까요?' })
   })
-  const s = { ...initial(), inquiry: ['계단이 많다', '', '', ''] }
+  const s = { ...study(), inquiry: ['계단이 많다', '', '', ''] }
   assert.deepEqual(await agent.prompt(contextFor(s)), { text: '이 결과가 누구에게 어떤 의미일까요?', source: 'ai' })
   assert.equal(sent[0].url, 'https://relay.test')
   assert.equal(sent[0].body.situation, demoAgent.prompt(contextFor(s)))
@@ -34,7 +37,7 @@ test('remote agent sends a compact brief and falls back to fixed help without ca
 })
 
 test('remote agent throws on failures and filtered replies so the app can fall back', async () => {
-  const ctx = contextFor(initial())
+  const ctx = contextFor(study())
   await assert.rejects(remoteAgent('u', async () => new Response('', { status: 502 })).prompt(ctx))
   await assert.rejects(remoteAgent('u', async () => ok({ text: '정답은 경로 B입니다.' })).prompt(ctx))
   await assert.rejects(remoteAgent('u', async () => { throw new TypeError('offline') }).prompt(ctx))
@@ -104,7 +107,7 @@ test('relay worker checks origin, input and key, then calls Groq with the key on
 })
 
 test('scaffold rises when the same situation repeats, the student is stuck, or the same violation recurs', () => {
-  const s = initial()
+  const s = study()
   assert.deepEqual(coachTurn(contextFor(s)), { key: 'intro-0', level: 1, question: introductions[0] })
   const asked = (key: string, level?: 1 | 2 | 3): Session => ({ ...s, messages: [{ role: 'coach', text: '', key, level }, { role: 'student', text: '음' }] })
   assert.equal(coachTurn(contextFor(asked('intro-0'))).level, 2)

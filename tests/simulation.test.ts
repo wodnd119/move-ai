@@ -140,7 +140,7 @@ test('the coach uses structured outcomes, not an interpretation of student free 
   assert.match(demoAgent.prompt(ctx), /시설 중/)
   assert.match(demoAgent.prompt({ ...ctx, message: '내 생각' }), /경사도/)
   const valid = analyze(roads, setup(block(stairs), block(slope)))
-  assert.match(demoAgent.prompt({ ...ctx, variables: ['slope'], result: valid }), /다른 이동자에게도/)
+  assert.match(demoAgent.prompt({ ...ctx, variables: ['slope'], result: valid }), /다른 주민에게도/)
   const everyone = analyze(roads, setup(block(stairs), block(slope), block(narrow), block(broken)))
   assert.match(demoAgent.prompt({ ...ctx, variables: ['slope'], result: everyone }), /누구를 기준으로/)
   assert.match(demoAgent.prompt({ ...ctx, previous: s.history, result: everyone }), /이전 실험/)

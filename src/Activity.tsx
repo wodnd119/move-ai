@@ -5,12 +5,14 @@ import {
   Route, TrainFront, Undo2, Users, Wrench,
 } from 'lucide-react'
 import { budget, changeName, places, preview, projects, roads, type Change, type Project, type Road } from './city.ts'
-import { format, passableCards, shortest, travelers, validate, type Setup, type Traveler } from './engine.ts'
+import { format, shortest, travelers, validate, type Setup, type Traveler } from './engine.ts'
 import { indicatorPrompt } from './agent.ts'
 import { inquiryFields, reflectionFields, steps, type Session } from './session.ts'
 import { Designer } from './Designer.tsx'
 import { RoadDetails } from './CityMap.tsx'
 import { CoachQuestion, Verification } from './Results.tsx'
+import { reachableCount, type Candidate } from './trial.ts'
+import { residentIds } from './residents.ts'
 
 const icons = [MapPinned, Users, CodeXml, ClipboardCheck, Wrench, BookOpenCheck]
 const descriptions = [
@@ -103,9 +105,9 @@ function Indicators({ city, setup }: { city: Road[]; setup: Setup }) {
     <div className="indicators">
       <div><small>길찾기 앱 경로 거리 변화(m)</small><b>{m(before)} → {m(after)}</b>
         <span>{change == null ? '—' : change ? `${change > 0 ? '+' : ''}${format(change)}m` : '변화 없음'}</span></div>
-      <div><small>통행 가능해진 이동자 카드 수 (개선 전 → 후, 최대 2)</small>
-        <b>{passableCards(roads, setup.from, setup.to)}개 → {passableCards(city, setup.from, setup.to)}개</b>
-        <span>필수 조건을 모두 지키는 경로가 하나라도 있는 카드</span></div>
+      <div><small>목적지에 갈 수 있는 주민 수 (개선 전 → 후, 최대 {residentIds.length})</small>
+        <b>{reachableCount(roads, setup.from, setup.to)}명 → {reachableCount(city, setup.from, setup.to)}명</b>
+        <span>가상 주민 6명 중 멈추지 않고 갈 수 있는 경로가 하나라도 있는 주민</span></div>
     </div>
     <CoachQuestion text={indicatorPrompt}/>
   </section>
@@ -151,13 +153,13 @@ function Improvements({ road, changes, apply, city, setup, surveyed }: {
   </>
 }
 
-export type DialogName = 'history' | 'comparison' | 'summary' | 'preview' | 'help' | 'reset'
+export type DialogName = 'history' | 'comparison' | 'summary' | 'preview' | 'help' | 'reset' | 'trial' | 'who'
 type ActivityProps = {
   session: Session; update: (p: Partial<Session>) => void; edit: (p: Partial<Setup>) => void
   go: (stage: number) => void; run: (changes?: Change[]) => void; close: () => void; survey: () => void
-  open: (dialog: DialogName) => void; city: Road[]; selected?: Road; distance?: number
+  open: (dialog: DialogName) => void; city: Road[]; selected?: Road; distance?: number; recommended?: Candidate
 }
-export function Activity({ session: s, update, edit, go, run, close, survey, open, city, selected, distance }: ActivityProps) {
+export function Activity({ session: s, update, edit, go, run, close, survey, open, city, selected, distance, recommended }: ActivityProps) {
   const { stage, setup, changes } = s
   const Icon = icons[stage]
   const item = s.current === null ? undefined : s.history[s.current]
@@ -195,7 +197,7 @@ export function Activity({ session: s, update, edit, go, run, close, survey, ope
       {stage === 4 && <Improvements key={`${selected?.id}-${changes.length}`} road={selected} changes={changes} city={city} setup={setup} surveyed={s.surveyed} apply={run}/>}
       {(stage === 3 || stage === 4) && <>
         {stage === 4 && <hr/>}
-        {item ? <Verification item={item} compare={() => open('comparison')}/> :
+        {item ? <Verification item={item} recommended={recommended} compare={() => open('comparison')} expand={() => open('who')}/> :
           <p className="notice"><Info/>현재 설정으로 실행한 결과가 없습니다.</p>}
         <button className="secondary mt-3" onClick={() => go(2)}><CodeXml/>알고리즘 {item ? '수정' : '설계'}하기</button>
       </>}

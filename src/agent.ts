@@ -1,5 +1,7 @@
+import { buildCity, roads, type Road } from './city.ts'
 import type { Design, Result, Traveler, Variable } from './engine.ts'
-import type { Experiment, Message, Session } from './session.ts'
+import { crossCheck, pathOf, trialRoutes, trialTest } from './trial.ts'
+import { TRIAL, type Experiment, type Message, type Session, type TrialRecord } from './session.ts'
 
 export type AgentContext = Design & {
   stage: number
@@ -10,6 +12,8 @@ export type AgentContext = Design & {
   previous: Experiment[]
   rationale: string
   improved: boolean
+  city: Road[]
+  trial?: TrialRecord
   messages?: Message[]
   message?: string
 }
@@ -30,12 +34,37 @@ export function contextFor(s: Session, message?: string): AgentContext {
     ])],
     result: current?.result ?? null, previous: s.history.filter(item => item !== current),
     improved: !!current?.changes.length, rationale: s.rationale, messages: s.messages, message,
+    city: current ? buildCity(current.changes) : roads, trial: s.trial,
   }
 }
 
 export const surveyPrompt = '앱이 이 정보를 몰랐다면 누가 영향을 받을까요?'
 export const scorePrompt = '이 점수 구성은 누구의 부담을 더 중요하게 보나요?'
 export const indicatorPrompt = '어떤 지표를 기준으로 예산을 썼나요? 다른 지표였다면 선택이 달라졌을까요?'
+
+export const trialIntro = '좋은 경로를 고르는 기준은 무엇인가요?'
+export const trialChain = [
+  '같은 경로인데 왜 결과가 다르게 나타났을까요?',
+  '처음 추천한 경로를 여전히 추천할 수 있나요?',
+  '처음에 고려하지 못한 정보는 무엇인가요?',
+  '이대로 서비스를 출시하면 어떤 일이 생길까요? 직접 해결하고 싶은 문제는 무엇인가요?',
+]
+// 00 trial: one question per moment (predict → test → class comparison chain). Never names a cause or a route.
+function trialSituation({ trial, messages }: AgentContext): { key: string; steps: Steps } {
+  const t = trial
+  if (!t || t.prediction.some(v => !v.trim()) || !t.group) {
+    return { key: 'trial-predict', steps: [trialIntro, '후보 A~D의 거리와 예상 시간 중 무엇을 더 중요하게 보았나요? 그 이유는 무엇인가요?', '내 모둠 주민이 이 길을 직접 걷는다면, 거리와 시간 말고 무엇을 더 알고 싶을까요?'] }
+  }
+  if (!t.tested) return { key: 'trial-ready', steps: ['테스트를 실행하면 내 모둠 주민은 예상한 시간 안에 도착할까요?', '예상이 맞았는지 확인하려면 결과 카드에서 어떤 숫자를 보면 될까요?', '도착 여부와 소요 시간 중 무엇을 먼저 비교해 볼까요?'] }
+  if (!t.compare) {
+    return trialTest(trialRoutes, t.prediction[1], t.group, roads)?.differs
+      ? { key: 'trial-differ', steps: ['예상과 결과가 다른 이유는 무엇일까요?', '결과 카드에 나온 사유나 늘어난 시간 항목은 무엇인가요?', '후보 경로에 표시된 거리와 예상 시간에는 그 정보가 들어 있었나요?'] }
+      : { key: 'trial-same', steps: ['다른 모둠의 주민에게도 같은 결과가 나올까요?', '반 전체 비교를 열기 전에, 결과가 달라질 것 같은 주민이 있나요?', '주민마다 다른 점은 무엇이고, 그것이 결과에 영향을 줄까요?'] }
+  }
+  const asked = (messages ?? []).filter(m => m.role === 'coach' && m.key?.startsWith('trial-compare-')).length
+  const i = Math.min(asked, trialChain.length - 1)
+  return { key: `trial-compare-${i}`, steps: [trialChain[i], trialChain[i], trialChain[i]] }
+}
 
 export const introductions = [
   '이 지도와 길찾기 앱에 빠진 정보는 무엇일까요?',
@@ -65,17 +94,19 @@ const help: Record<string, string> = {
 }
 export const isHelp = (message?: string) => !!message && message in help
 
-export function situation({ stage, rules, terms, variables, result, previous, improved, message }: AgentContext): { key: string; steps: Steps } {
+export function situation(ctx: AgentContext): { key: string; steps: Steps } {
+  const { stage, rules, terms, variables, result, previous, improved, message, city } = ctx
   if (message && message in help) return { key: 'help', steps: [help[message], help[message], help[message]] }
+  if (stage === TRIAL) return trialSituation(ctx)
   if (stage === 5) return { key: 'intro-5', steps: stageSteps[5] }
   if (!result) return message
     ? { key: 'think', steps: ['지금 떠올린 생각을 확인하려면 어떤 자료나 실험이 필요할까요?', '그 생각과 관련된 값은 도로 상세 정보의 어느 항목에서 볼 수 있을까요?', '그 생각을 확인하려면 어떤 두 경로를 비교하면 될까요?'] }
     : { key: `intro-${stage}`, steps: stageSteps[stage] }
   if (improved) return { key: 'improved', steps: ['같은 예산을 다른 시설에 투자했다면 어떤 결과가 나타났을까요?', '개선 전후 지표에서 가장 크게 달라진 값은 무엇인가요?', '다른 시설을 골랐다면 개선 전후 지표 중 무엇이 달라졌을지 어떻게 확인할 수 있을까요?'] }
   if (!result.student) return { key: 'no-path', steps: ['통행 자체가 불가능한 조건과 이동에 부담을 주는 조건을 어떻게 구분할 수 있을까요?', '지금 켜 둔 통행 불가 규칙 중 이동자 카드에 없는 조건이 있나요?', '통행 불가 규칙과 추가 비용 규칙은 경로 탐색에서 각각 어떻게 다르게 작동하나요?'] }
-  const cross = result.student.cross
-  if (!result.student.blocked && cross && !(cross.chair.ok && cross.stroller.ok)) {
-    return { key: 'cross', steps: ['다른 이동자에게도 이 경로가 적합할까요? \'누구에게 최적인가\' 표를 비교해 보세요.', '표에서 \'불가\'가 나온 이동자는 누구이고, 사유는 무엇인가요?', '그 사유는 선택한 이동자 카드의 조건에는 없었나요?'] }
+  const stopped = Object.values(crossCheck(pathOf(city, result.student.ids))).some(run => !run.arrived)
+  if (!result.student.blocked && stopped) {
+    return { key: 'cross', steps: ['다른 주민에게도 이 경로가 적합할까요? \'누구에게 최적인가\' 표를 비교해 보세요.', '표에서 \'멈춤\'이 나온 주민은 누구이고, 사유는 무엇인가요?', '그 사유는 선택한 이동자 카드의 조건에는 없었나요?'] }
   }
   if (distanceOnly(rules, terms)) return { key: 'distance-only', steps: ['거리만 고려하는 기준은 어떤 이동자를 가정하고 있을까요?', '지금 비용함수에 들어간 항목은 무엇이고, 빠진 정보는 무엇인가요?', '이동자 카드의 필수 조건 중 지금 규칙에 반영된 것은 몇 개인가요?'] }
   const last = previous.at(-1)?.result.student

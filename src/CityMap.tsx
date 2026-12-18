@@ -5,9 +5,13 @@ import {
   TriangleAlert, X,
 } from 'lucide-react'
 import { CityArt, Landmarks } from './CityArt.tsx'
-import { places, type Change, type Point, type Road } from './city.ts'
+import { destination, places, start, type Change, type Point, type Road } from './city.ts'
 import { evaluate, format, shortest, travelers, validate, violations, type Setup } from './engine.ts'
 import type { Experiment } from './session.ts'
+import { clock, routeColors, type Candidate } from './trial.ts'
+import { geometry } from './motion.ts'
+import { residentIcons } from './residentIcons.ts'
+import type { ResidentId } from './residents.ts'
 
 const layers = [
   { title: '길찾기 앱 경로', color: '#2563eb' },
@@ -15,16 +19,6 @@ const layers = [
   { title: '통행 불가', color: '#dc2626' },
   { title: '개선 후 경로', color: '#16a34a' },
 ]
-const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
-function geometry(r: Road) {
-  const a = places[r.from], b = places[r.to]
-  const m = midpoint(a, b)
-  if (r.id.endsWith('-ramp')) {
-    if (a.x === b.x) m.x += 17
-    else m.y -= 17
-  }
-  return { a, b, m, line: `M${a.x} ${a.y} L${m.x} ${m.y} ${b.x} ${b.y}` }
-}
 
 function Markings({ road: r }: { road: Road }) {
   const { a, b, m, line } = geometry(r)
@@ -78,18 +72,18 @@ function Pin({ id, origin }: { id: number; origin?: boolean }) {
   </g>
 }
 
-export function RoadDetails({ road: r, setup, surveyed = true }: { road: Road; setup: Setup; surveyed?: boolean }) {
+export function RoadDetails({ road: r, setup, surveyed = true, minimal = false }: { road: Road; setup: Setup; surveyed?: boolean; minimal?: boolean }) {
   const reasons = violations(r, setup.traveler)
   const endpoint = (id: number) => `${String.fromCharCode(65 + id)} ${places[id].name}`
   const data = [['거리', `${r.distance}m`], ['경사도', `${r.slope}%`], ['계단', r.stairs ? '있음' : '없음'],
     ['승강기', { none: '없음', broken: '고장', working: '작동' }[r.lift]], ['보도 턱', `${r.curb}cm`],
     ['보행로 폭', `${r.width}cm`], ['횡단보도', r.crossings ? `${r.crossings}곳` : '없음'], ['신호 대기', `${r.wait}초`]]
-      .map(([key, value]) => [key, surveyed || key === '거리' ? value : '현장 조사 전'])
+      .map(([key, value]) => [key, surveyed || key === '거리' ? value : '현장 조사 전']).filter(([key]) => !minimal || key === '거리')
   return <div className="road-info">
     <h3>{r.name}</h3>
     <p className="hint">{endpoint(r.from)} ↔ {endpoint(r.to)}</p>
     <dl>{data.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
-    {!surveyed ? <div className="notice"><Info/><span>통행 가능 여부 · 현장 조사 전</span></div> :
+    {minimal ? null : !surveyed ? <div className="notice"><Info/><span>통행 가능 여부 · 현장 조사 전</span></div> :
     <div className={reasons.length ? 'notice bad' : 'notice good'}>
       {reasons.length ? <TriangleAlert/> : <Check/>}
       <span>{travelers[setup.traveler].name} · {reasons.length ? `통행 불가: ${reasons.join(', ')}` : '필수 조건 충족 · 통행 가능'}</span>
@@ -103,9 +97,11 @@ function Legend({ index, before }: { index: number; before: boolean }) {
     <i style={{ borderColor: color, borderStyle: index === 0 ? 'dashed' : 'solid' }}/>}{before && index === 1 ? '개선 전 설계 경로' : title}</span>
 }
 
+// 00 trial view: candidate routes only, facilities hidden except on the segment where the test stopped.
+export type TrialView = { routes: Candidate[]; focus: string; stop?: string; mover?: { point: Point; resident: ResidentId } }
 type Props = {
   city: Road[]; changes: Change[]; setup: Setup; current?: Experiment; selected?: Road; improving: boolean; surveyed: boolean
-  select: (id: string | null) => void; openLeft?: () => void; openRight?: () => void
+  select: (id: string | null) => void; openLeft?: () => void; openRight?: () => void; trial?: TrialView
 }
 
 function edgeLabel(road: Road, setup: Setup, valid: boolean) {
@@ -117,13 +113,15 @@ function edgeLabel(road: Road, setup: Setup, valid: boolean) {
 }
 
 const originView = { zoom: 1, x: 0, y: 0 }
-export function CityMap({ city, changes, setup, current, selected, improving, surveyed, select, openLeft, openRight }: Props) {
+export function CityMap({ city, changes, setup, current, selected, improving, surveyed, select, openLeft, openRight, trial }: Props) {
   const [graph, setGraph] = useState(false)
   const [show, setShow] = useState([true, true, true, true])
   const [menu, setMenu] = useState(false)
   const [view, setView] = useState(originView)
   const drag = useRef<{ x: number; y: number; moved: boolean; initial: typeof view } | null>(null)
-  const base = shortest(city, setup.from, setup.to)
+  const ends = trial ? { from: start, to: destination } : setup
+  const base = shortest(city, ends.from, ends.to)
+  const shown = (r: Road) => trial ? trial.stop === r.id : surveyed
   const original = current?.before ?? current?.result
   const improved = current?.before ? current.result : null
   const marked = [
@@ -152,7 +150,8 @@ export function CityMap({ city, changes, setup, current, selected, improving, su
     const { a, b } = geometry(r)
     return !best || Math.abs(a.x - b.x) > Math.abs(places[best.from].x - places[best.to].x) ? r : best
   }, undefined)
-  const callout = mainPath && geometry(mainPath).m
+  const callout = !trial && mainPath && geometry(mainPath).m
+  const order = trial ? [...trial.routes.filter(c => c.letter !== trial.focus), ...trial.routes.filter(c => c.letter === trial.focus)] : []
   return <section className="map-card card" aria-label="한빛시 지도">
     <div className="canvas" onKeyDown={e => {
       if (e.key === 'Escape') { select(null); setMenu(false) }
@@ -165,8 +164,8 @@ export function CityMap({ city, changes, setup, current, selected, improving, su
         <g transform={`translate(${400 + view.x} ${284 + view.y}) scale(${view.zoom}) translate(-400 -284)`}>
           <g pointerEvents="none" opacity={graph ? .28 : 1}>
             <CityArt/>
-            {!graph && surveyed && city.map(r => <Markings key={r.id} road={r}/>)}
-            {!graph && <Landmarks from={setup.from} to={setup.to}/>}
+            {!graph && city.filter(shown).map(r => <Markings key={r.id} road={r}/>)}
+            {!graph && <Landmarks from={ends.from} to={ends.to}/>}
           </g>
           {city.map(r => {
             const { line } = geometry(r)
@@ -176,15 +175,24 @@ export function CityMap({ city, changes, setup, current, selected, improving, su
               <title>{r.name} · {r.distance}m</title>
               <path d={line} stroke={selected?.id === r.id ? '#93c5fd' : 'transparent'} strokeWidth={r.id.endsWith('-ramp') ? 13 : 21} fill="none" strokeLinecap="round"/>
               {graph && <path d={line} stroke="#94a3b8" strokeWidth="3" fill="none"/>}
-              {!graph && surveyed && <Facility road={r} improved={r.id.endsWith('-ramp') || changes.some(c => c.roadId === r.id && c.kind !== 'ramp')}/>}
+              {!graph && shown(r) && <Facility road={r} improved={r.id.endsWith('-ramp') || changes.some(c => c.roadId === r.id && c.kind !== 'ramp')}/>}
             </g>
           })}
           <g pointerEvents="none">
-            {[1, 3, 0, 2].map(i => show[i] && <g key={i} stroke={layers[i].color} fill="none" strokeLinecap="round" strokeLinejoin="round"
+            {order.map(c => {
+              const k = trial!.routes.indexOf(c), focus = c.letter === trial!.focus
+              const o = (k - (trial!.routes.length - 1) / 2) * 3.5
+              return <g key={c.letter} stroke={routeColors[c.letter]} fill="none" strokeLinecap="round" strokeLinejoin="round"
+                strokeWidth={focus ? 8 : 4.5} opacity={focus || !trial!.focus ? 1 : .55} transform={focus ? undefined : `translate(${o} ${o})`}>
+                {city.filter(r => c.ids.includes(r.id)).map(r => <path key={r.id} d={geometry(r).line}/>)}
+              </g>
+            })}
+            {trial?.stop && city.filter(r => r.id === trial.stop).map(r => <path key={r.id} d={geometry(r).line} stroke="#dc2626" strokeWidth="9" fill="none" strokeLinecap="round"/>)}
+            {!trial && [1, 3, 0, 2].map(i => show[i] && <g key={i} stroke={layers[i].color} fill="none" strokeLinecap="round" strokeLinejoin="round"
               strokeWidth={[5, improved && show[3] ? 13 : 9, 7, 9][i]} strokeDasharray={i === 0 ? '10 10' : undefined}>
               {city.filter(r => marked[i]?.includes(r.id)).map(r => <path key={r.id} d={geometry(r).line}/>)}
             </g>)}
-            {!graph && show[0] && base?.edges.flatMap(r => [r.from, r.to]).filter((n, i, ids) => ids.indexOf(n) === i).map(n =>
+            {!graph && !trial && show[0] && base?.edges.flatMap(r => [r.from, r.to]).filter((n, i, ids) => ids.indexOf(n) === i).map(n =>
               <circle cx={places[n].x} cy={places[n].y} key={n} r="5" fill="white" stroke="#2563eb" strokeWidth="3"/>)}
             {!graph && !current && show[0] && callout && <g className="pin" transform={`translate(${Math.min(callout.x, 758)} ${callout.y < 100 ? callout.y + 34 : callout.y - 30})`}>
               <path d="M-6 12L0 19L6 12" fill="#2563eb"/>
@@ -197,21 +205,33 @@ export function CityMap({ city, changes, setup, current, selected, improving, su
                 const offset = r.id.endsWith('-ramp')
                 const vertical = places[r.from].x === places[r.to].x
                 return <g key={r.id} transform={`translate(${m.x + (offset && vertical ? 44 : 0)} ${m.y - (offset && !vertical ? 23 : 0)})`} textAnchor="middle" fontSize="13" fontWeight="700">
-                  <rect x="-28" y="-17" width="56" height="34" rx="6" fill="white" stroke="#cbd5e1"/>
-                  <text y="-2" fill="#172b4d">{r.distance}m</text>
-                  <text y="12" fill="#7430b8">{edgeLabel(r, setup, valid)}</text>
+                  {trial ? <>
+                    <rect x="-24" y="-11" width="48" height="22" rx="6" fill="white" stroke="#cbd5e1"/>
+                    <text y="5" fill="#172b4d">{r.distance}m</text>
+                  </> : <>
+                    <rect x="-28" y="-17" width="56" height="34" rx="6" fill="white" stroke="#cbd5e1"/>
+                    <text y="-2" fill="#172b4d">{r.distance}m</text>
+                    <text y="12" fill="#7430b8">{edgeLabel(r, setup, valid)}</text>
+                  </>}
                 </g>
               })}
               {places.map(({ x, y, name }, i) => <g key={i} transform={`translate(${x} ${y})`}>
-                <circle r="14" fill={i === setup.from ? '#2563eb' : i === setup.to ? '#ef4444' : '#344561'} stroke="white" strokeWidth="2"/>
+                <circle r="14" fill={i === ends.from ? '#2563eb' : i === ends.to ? '#ef4444' : '#344561'} stroke="white" strokeWidth="2"/>
                 <text textAnchor="middle" y="5" fontSize="14" fill="white" fontWeight="700">{String.fromCharCode(65 + i)}</text>
                 <title>{name}</title>
               </g>)}
-            </> : <><Pin id={setup.from} origin/><Pin id={setup.to}/></>}
-            {show[2] && city.filter(r => marked[2]?.includes(r.id)).map(r => {
+            </> : <><Pin id={ends.from} origin/><Pin id={ends.to}/></>}
+            {(trial ? city.filter(r => r.id === trial.stop) : show[2] ? city.filter(r => marked[2]?.includes(r.id)) : []).map(r => {
               const { m } = geometry(r)
               return <TriangleAlert key={r.id} x={m.x - 14} y={m.y - (graph ? 44 : 14)} size={28} color="#dc2626" fill="white" strokeWidth={2.6}/>
             })}
+            {trial?.mover && (() => {
+              const { point: { x, y }, resident } = trial.mover, Icon = residentIcons[resident]
+              return <g className="mover" transform={`translate(${x} ${y})`}>
+                <circle r="17" fill="white" stroke={routeColors[trial.focus] ?? '#2563eb'} strokeWidth="3.5"/>
+                <Icon x={-11} y={-11} size={22} color="#172b4d" strokeWidth={2.2}/>
+              </g>
+            })()}
           </g>
         </g>
       </svg>
@@ -221,15 +241,15 @@ export function CityMap({ city, changes, setup, current, selected, improving, su
           <button aria-pressed={!graph} onClick={() => setGraph(false)}><MapIcon/>지도</button>
           <button aria-pressed={graph} onClick={() => setGraph(true)}><Network/>그래프</button>
         </div>
-        <div className="relative ml-auto">
+        {!trial && <div className="relative ml-auto">
           <button className="floating layers" onClick={() => setMenu(!menu)} aria-expanded={menu}><Layers/>경로 표시<ChevronDown size={15}/></button>
           {menu && <div className="floating layer-options">
             {layers.map((l, i) => <label key={l.title}><input type="checkbox" checked={show[i]} onChange={() => toggle(i)}/><Legend index={i} before={!!improved}/></label>)}
           </div>}
-        </div>
-        {openRight && <button className="floating icon-btn" aria-label="코치 열기" onClick={openRight}><PanelRightOpen/></button>}
+        </div>}
+        {openRight && <button className={`floating icon-btn${trial ? ' ml-auto' : ''}`} aria-label="코치 열기" onClick={openRight}><PanelRightOpen/></button>}
       </div>
-      {!surveyed && <p className="floating survey-badge"><Info/>길찾기 앱 보기 · 거리 정보만 표시</p>}
+      {(trial || !surveyed) && <p className="floating survey-badge"><Info/>{trial ? '길찾기 앱 보기 · 거리와 시간만 표시' : '길찾기 앱 보기 · 거리 정보만 표시'}</p>}
       <div className="zoom">
         <div className="floating">
           <button aria-label="확대" onClick={() => zoom(.5)} disabled={view.zoom >= 3.5}><Plus/></button>
@@ -239,11 +259,14 @@ export function CityMap({ city, changes, setup, current, selected, improving, su
       </div>
       {selected && !improving && <section className="floating road-popup">
         <button className="icon-btn" aria-label="상세 닫기" onClick={() => select(null)}><X/></button>
-        <RoadDetails road={selected} setup={setup} surveyed={surveyed}/>
+        <RoadDetails road={selected} setup={setup} surveyed={surveyed} minimal={!!trial}/>
       </section>}
     </div>
     <div className="legend">
-      {layers.map((layer, i) => <button aria-pressed={show[i]} key={layer.title} onClick={() => toggle(i)}><Legend index={i} before={!!improved}/></button>)}
+      {trial ? trial.routes.map(c => <span className="legend-item" key={c.letter}>
+        <i style={{ borderColor: routeColors[c.letter], borderTopWidth: c.letter === trial.focus ? 5 : 3 }}/>
+        <b>경로 {c.letter}</b> {c.distance}m · {clock(c.time)}
+      </span>) : layers.map((layer, i) => <button aria-pressed={show[i]} key={layer.title} onClick={() => toggle(i)}><Legend index={i} before={!!improved}/></button>)}
     </div>
   </section>
 }
