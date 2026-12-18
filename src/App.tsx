@@ -1,0 +1,257 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  ArrowLeftRight, Bot, Building2, Check, ChevronRight, CircleHelp, Coins, CornerDownLeft,
+  GitFork, History, Lightbulb, LockKeyhole, MessageCircleQuestion, PanelRightClose,
+  RotateCcw, Route, SendHorizontal, ShieldCheck, TrendingUp, TriangleAlert, X,
+} from 'lucide-react'
+import { Activity, Written, type DialogName } from './Activity.tsx'
+import { CityMap } from './CityMap.tsx'
+import { Preview } from './Designer.tsx'
+import { Comparison, HistoryView, Status } from './Results.tsx'
+import { contextFor, demoAgent, introductions, type Agent } from './agent.ts'
+import { budget, buildCity, type Change } from './city.ts'
+import { format, shortest } from './engine.ts'
+import {
+  configure, experiment, initial, inquiryFields, loadSession, reflectionFields,
+  saveSession, steps, type Session,
+} from './session.ts'
+
+function Header({ stage, go, open }: { stage: number; go: (step: number) => void; open: (d: DialogName) => void }) {
+  return <header>
+    <div className="topbar">
+      <div className="brand">
+        <svg viewBox="0 0 40 36" width="38" height="35" aria-hidden="true">
+          <path d="M5 28L12 8L21 24L32 6" stroke="#2563eb" fill="none" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round"/>
+          <circle cx="5" cy="28" r="5" fill="#2563eb"/><circle cx="5" cy="28" r="1.8" fill="white"/>
+          <circle cx="32" cy="6" r="5.8" fill="#2563eb"/><circle cx="32" cy="6" r="2.1" fill="white"/>
+        </svg>
+        <h1>MOVE<span>:AI</span></h1>
+      </div>
+      <span className="subtitle">모두에게 최단거리는 같은가?</span>
+      <span className="sdg"><Building2 size={15}/>SDG 11.2</span>
+      <div className="actions">
+        <button aria-label="탐구 기록" onClick={() => open('history')}><History/><span>탐구 기록</span></button>
+        <button aria-label="도움말" onClick={() => open('help')}><CircleHelp/><span>도움말</span></button>
+        <button aria-label="초기화" onClick={() => open('reset')}><RotateCcw/><span>초기화</span></button>
+      </div>
+    </div>
+    <nav aria-label="탐구 단계">
+      {steps.map((step, i) => <div className="step" key={step}>
+        <button onClick={() => go(i)} aria-current={stage === i ? 'step' : undefined}>
+          <span>{String(i + 1).padStart(2, '0')}</span>{step}
+        </button>
+        {i < steps.length - 1 && <ChevronRight size={18}/>}
+      </div>)}
+    </nav>
+  </header>
+}
+
+function Coach({ session, label, post, close, history }: {
+  session: Session; label: string; post: (text: string) => void; close: () => void; history: () => void
+}) {
+  const [draft, setDraft] = useState('')
+  const chat = useRef<HTMLDivElement>(null)
+  const { messages, stage } = session
+  useEffect(() => {
+    if (chat.current) chat.current.scrollTop = chat.current.scrollHeight
+  }, [messages, stage])
+  function send(value: string) {
+    const text = value.trim()
+    if (!text) return
+    post(text)
+    if (draft.trim() === text) setDraft('')
+  }
+  return <aside className="card panel coach" aria-label="탐구 코치">
+    <div className="row coach-heading">
+      <div className="bot"><Bot size={25}/></div>
+      <div><h2>탐구 코치</h2><span className="mode"><i/>{label}</span></div>
+      <button aria-label="코치 접기" className="icon-btn ml-auto" onClick={close}><PanelRightClose/></button>
+    </div>
+    <div className="chat" ref={chat} aria-live="polite">
+      <div className="bubble">
+        <strong>한빛시에 오신 것을 환영해요!</strong>
+        <p>{introductions[0]}</p>
+      </div>
+      <div className="tip"><Lightbulb size={18}/><div><b>탐색 팁</b>
+        <p>지도에서 도로를 클릭하면 거리, 경사도, 계단 등 상세 정보를 확인할 수 있어요.</p>
+      </div></div>
+      {messages.map((m, i) => <p className={`bubble ${m.role}`} key={i}>{m.text}</p>)}
+    </div>
+    <div className="composer">
+      <div className="suggestions">
+        {['도로 정보 보는 법', '그래프란?'].map(t => <button key={t} onClick={() => send(t)}><MessageCircleQuestion/>{t}</button>)}
+      </div>
+      <div className="compose-field">
+        <textarea rows={2} aria-label="코치에게 답변" placeholder="생각이나 질문을 입력하세요." value={draft}
+          onChange={e => setDraft(e.target.value)} onKeyDown={e => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(draft) }
+          }}/>
+        <button className="send" disabled={!draft.trim()} aria-label="보내기" onClick={() => send(draft)}><SendHorizontal size={17}/></button>
+      </div>
+      <div className="privacy"><LockKeyhole size={13}/>개인정보를 입력하지 마세요.</div>
+    </div>
+    <button className="history-button" onClick={history}><History size={18}/>탐구 이력
+      <span className="ml-auto">실험 {session.history.length}회</span><ChevronRight size={16}/></button>
+  </aside>
+}
+
+function Metrics({ session: s, distance }: { session: Session; distance?: number }) {
+  const result = s.current === null ? null : s.history[s.current].result
+  const summary = result?.student
+  const unit = (n: number | null | undefined, suffix: string) => n == null ? '—' : <>{format(n)} <span>{suffix}</span></>
+  const cells = [
+    { label: '일반 최단거리', icon: Route, value: unit(distance, 'm'), color: 'blue' },
+    { label: s.changes.length ? '개선 후 설계 경로' : '학생 설계 경로', icon: GitFork, value: unit(summary?.distance, 'm'), color: 'purple' },
+    { label: '추가 이동거리', icon: ArrowLeftRight, value: unit(summary?.extra, 'm'), color: 'teal' },
+    { label: '거리 증가율', icon: TrendingUp, value: unit(summary?.rate, '%'), color: 'orange' },
+    { label: '통행 조건 충족', icon: ShieldCheck, value: result ? <Status summary={result.student}/> : '—', color: 'green' },
+    { label: '남은 개선 예산', icon: Coins, value: unit(budget(s.changes), 'P'), color: 'gold' },
+  ]
+  return <section className="card metrics" aria-label="경로 지표" aria-live="polite">
+    {cells.map(({ label, icon: Icon, value, color }) => <div className={`metric ${color}`} key={label}>
+      <div className="square"><Icon/></div>
+      <div><div>{label}</div><strong>{value}</strong></div>
+    </div>)}
+  </section>
+}
+
+const titles = {
+  help: 'MOVE:AI 사용 안내', reset: '탐구 전체 초기화', history: '탐구 기록',
+  comparison: '경로 비교', preview: '알고리즘 미리보기', summary: '내 탐구 정리',
+}
+
+function Modal({ name, children, close }: { name: DialogName; children: ReactNode; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return <dialog ref={ref} aria-labelledby="modal-title" onCancel={close} className={name}
+    onClick={e => { if (e.target === ref.current) close() }}>
+    <div>
+      <div className="row modal-heading"><h2 id="modal-title">{titles[name]}</h2>
+        <button className="icon-btn ml-auto" aria-label="닫기" onClick={close}><X/></button>
+      </div>
+      <div className="modal-body">{children}</div>
+    </div>
+  </dialog>
+}
+
+function Help() {
+  return <div className="help-text">
+    <h3>모두에게 최단거리는 같은가?</h3>
+    <p>SDG 11.2 대중교통 접근성을 주제로 가상 도시 한빛시의 이동 환경을 탐구합니다.</p>
+    <ol>{steps.map((name, i) => <li key={name}><b>0{i + 1} {name}</b> · {introductions[i]}</li>)}</ol>
+    <h3>지도와 그래프</h3>
+    <p>도로를 클릭하거나 Tab으로 이동해 Enter로 선택합니다. 확대 후 드래그해 지도를 이동하세요. 그래프의 알파벳은 장소 ID, m는 실제 거리, 점은 설정한 구간 비용입니다. ‘제외’는 통행 불가 규칙이 적용된 구간입니다. 아래 범례로 겹친 경로를 개별 표시할 수 있습니다.</p>
+    <h3>실험과 기록</h3>
+    <p>학생 설계 규칙과 이동자 카드 검증은 별개입니다. 규칙이나 이동 구간을 변경하면 현재 결과가 해제됩니다. 시설 개선은 실행·취소할 때마다 같은 알고리즘으로 다시 계산해 기록합니다. 개선 상태는 다른 단계에서도 유지됩니다.</p>
+    <p>코치는 규칙에 따라 질문하며 자유 입력의 의미를 분석하지 않습니다. 대화는 현재 탭에만 저장됩니다. 개인정보를 입력하지 마세요. 탭을 닫거나 전체 초기화하면 기록이 삭제됩니다.</p>
+    <h3>교과 성취기준</h3>
+    <p>정보 [12정03-01] 문제 분해와 모델링<br/>통합사회 [10통사1-05-03] 지역의 공간 변화와 지역사회 개선</p>
+  </div>
+}
+
+export default function App({ agent = demoAgent }: { agent?: Agent }) {
+  const [loaded] = useState(loadSession)
+  const [s, setSession] = useState(loaded.session)
+  const latest = useRef(s)
+  const request = useRef(0)
+  const [error, setError] = useState(loaded.error)
+  const [modal, open] = useState<DialogName | null>(null)
+  const [road, selectRoad] = useState<string | null>(null)
+  const [left, setLeft] = useState(true)
+  const [right, setRight] = useState(() => window.innerWidth >= 1100)
+  const [epoch, setEpoch] = useState(0)
+  const city = buildCity(s.changes)
+  const distance = shortest(city, s.setup.from, s.setup.to)?.distance
+  const selected = city.find(r => r.id === road)
+  const current = s.current === null ? undefined : s.history[s.current]
+
+  function update(patch: Partial<Session>) {
+    const next = { ...latest.current, ...patch }
+    latest.current = next
+    setSession(next)
+    try { saveSession(next) }
+    catch { setError('이 탭에 기록을 저장하지 못했습니다. 브라우저 저장 권한과 남은 공간을 확인하세요.') }
+  }
+  async function askCoach(message?: string) {
+    const id = ++request.current
+    if (message) update({ messages: [...s.messages, { role: 'student', text: message }] })
+    try {
+      const text = await agent.prompt(contextFor(latest.current, message))
+      if (request.current === id) update({ messages: [...latest.current.messages, { role: 'coach', text }] })
+    } catch {
+      if (request.current === id) setError('코치의 질문을 불러오지 못했습니다. 탐구 활동은 계속할 수 있습니다.')
+    }
+  }
+  function openLeft() {
+    setLeft(true)
+    if (window.innerWidth < 1100) setRight(false)
+  }
+  function go(stage: number) {
+    openLeft()
+    if (stage === s.stage) return
+    request.current++
+    if (stage !== 4) selectRoad(null)
+    update({ stage, messages: [...s.messages, { role: 'coach', text: introductions[stage] }] })
+  }
+  function run(changes?: Change[]) {
+    try {
+      const item = experiment(s, changes ?? s.changes)
+      const next = { ...s, changes: item.changes, stage: changes ? 4 : 3, current: s.history.length, history: [...s.history, item] }
+      update(next)
+      void askCoach()
+      if (!changes) selectRoad(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '실행에 실패했습니다. 설정을 확인하세요.')
+    }
+  }
+  function reset() {
+    try { saveSession(null) }
+    catch { setError('저장 기록을 삭제하지 못했습니다. 브라우저 설정을 확인하세요.'); open(null); return }
+    request.current++
+    latest.current = initial()
+    setSession(latest.current)
+    setEpoch(epoch + 1)
+    setLeft(true)
+    setRight(window.innerWidth >= 1100)
+    selectRoad(null)
+    setError('')
+    open(null)
+  }
+  return <>
+    <Header stage={s.stage} go={go} open={open}/>
+    <main key={epoch}>
+      <div className="workspace">
+        {left && <Activity session={s} city={city} selected={selected} distance={distance} update={update}
+          edit={p => { selectRoad(null); update(configure(s, p)) }} open={open} go={go} run={run} close={() => setLeft(false)}/>}
+        <CityMap city={city} changes={s.changes} setup={s.setup} current={current} selected={selected} improving={s.stage === 4}
+          select={id => { selectRoad(id); if (s.stage === 4 && id) openLeft() }}
+          openLeft={!left ? openLeft : undefined}
+          openRight={!right ? () => { setRight(true); if (window.innerWidth < 1100) setLeft(false) } : undefined}/>
+        {right && <Coach session={s} label={agent.label} close={() => setRight(false)} history={() => open('history')} post={askCoach}/>}
+      </div>
+      <Metrics session={s} distance={distance}/>
+    </main>
+    {error && <div className="error" role="alert"><TriangleAlert/>{error}<button onClick={() => setError('')} aria-label="알림 닫기"><X/></button></div>}
+    {modal && <Modal name={modal} close={() => open(null)}>
+      {modal === 'help' && <Help/>}
+      {modal === 'preview' && <Preview design={s.setup}/>}
+      {modal === 'comparison' && current && <Comparison item={current}/>}
+      {modal === 'history' && <HistoryView history={s.history}/>}
+      {modal === 'summary' && <>
+        <h3>문제 정의와 초기 가설</h3><Written fields={inquiryFields} values={s.inquiry}/>
+        <hr/><h3>탐구 성찰</h3><Written fields={reflectionFields} values={s.reflection}/>
+      </>}
+      {modal === 'reset' && <>
+        <p>현재 설정과 실험 기록, 대화, 작성한 글을 모두 삭제합니다. 이 작업은 되돌릴 수 없습니다.</p>
+        <div className="row mt-6">
+          <button className="secondary" onClick={() => open(null)}><CornerDownLeft/>취소</button>
+          <button className="primary danger" onClick={reset}><Check/>전체 초기화</button>
+        </div>
+      </>}
+    </Modal>}
+  </>
+}
