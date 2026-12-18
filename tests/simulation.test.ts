@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { budget, buildCity, roads, type Change } from '../src/city.ts'
+import { budget, buildCity, preview, roads, type Change } from '../src/city.ts'
 import {
-  analyze, evaluate, shortest, validate, violations, type Condition, type Rule, type Setup,
+  analyze, breakdown, crossCheck, evaluate, passableCards, shortest, validate, violations, type Condition, type Rule, type Setup,
 } from '../src/engine.ts'
-import { configure, experiment, initial } from '../src/session.ts'
+import { configure, experiment, initial, loadSession, reflectionFields } from '../src/session.ts'
 import { contextFor, demoAgent } from '../src/agent.ts'
 
 const condition = (field: Condition['field'], op: Condition['op'], value: string, join: Condition['join'] = 'AND'): Condition =>
@@ -135,12 +135,70 @@ test('the coach uses structured outcomes, not an interpretation of student free 
   s.stage = 3
   s.history = [experiment(s, [])]
   s.current = 0
-  const ctx = contextFor(s)
+  assert.match(demoAgent.prompt(contextFor(s)), /어떤 이동자를 가정/)
+  const ctx = { ...contextFor(s), rules: [block(condition('width', '<', '10'))] }
   assert.match(demoAgent.prompt(ctx), /시설 중/)
   assert.match(demoAgent.prompt({ ...ctx, message: '내 생각' }), /경사도/)
   const valid = analyze(roads, setup(block(stairs), block(slope)))
-  assert.match(demoAgent.prompt({ ...ctx, variables: ['slope'], result: valid }), /추가로/)
-  assert.match(demoAgent.prompt({ ...ctx, previous: s.history, result: valid }), /이전 실험/)
+  assert.match(demoAgent.prompt({ ...ctx, variables: ['slope'], result: valid }), /다른 이동자에게도/)
+  const everyone = analyze(roads, setup(block(stairs), block(slope), block(narrow), block(broken)))
+  assert.match(demoAgent.prompt({ ...ctx, variables: ['slope'], result: everyone }), /누구를 기준으로/)
+  assert.match(demoAgent.prompt({ ...ctx, previous: s.history, result: everyone }), /이전 실험/)
   assert.match(demoAgent.prompt({ ...ctx, improved: true }), /예산/)
   assert.match(demoAgent.prompt({ ...ctx, result: analyze(roads, setup(block(condition('width', '>', '0')))) }), /통행 자체/)
+})
+
+test('older saved sessions load with new fields filled by defaults', () => {
+  const old: Record<string, unknown> = { ...initial(), reflection: ['a', 'b', 'c', 'd', 'e'] }
+  delete old.surveyed
+  const store = new Map([['move-ai.v1', JSON.stringify(old)]])
+  Object.assign(globalThis, { sessionStorage: { getItem: (k: string) => store.get(k) ?? null } })
+  const { session, error } = loadSession()
+  assert.equal(error, '')
+  assert.equal(session.reflection.length, reflectionFields.length)
+  assert.deepEqual(session.reflection.slice(4), ['e', ''])
+  assert.equal(session.surveyed, false)
+  const run = experiment(initial(), [])
+  delete (run.result.base as Partial<NonNullable<typeof run.result.base>>).cross
+  store.set('move-ai.v1', JSON.stringify({ ...old, history: [run], current: 0 }))
+  const withHistory = loadSession().session
+  assert.equal(withHistory.surveyed, true)
+  assert.equal(withHistory.history[0].result.base?.cross.chair.ok, false)
+  assert.equal(initial().surveyed, false)
+})
+
+test('crossCheck shows who each path works for without changing the student rules', () => {
+  const first = analyze(roads, initial().setup)
+  assert.equal(first.base?.cross.walker.ok, true)
+  for (const card of ['chair', 'stroller'] as const) {
+    assert.equal(first.base?.cross[card].ok, false)
+    assert.ok(first.base?.cross[card].reasons.includes('계단 있음'))
+  }
+  const curb = condition('curb', '>', '2')
+  const chairRules = analyze(roads, setup(block(stairs), block(slope), block(broken), block(curb)))
+  const cross = chairRules.student!.cross
+  assert.deepEqual(cross, crossCheck(roads.filter(r => chairRules.student!.ids.includes(r.id))))
+  assert.equal(cross.walker.ok, true)
+  assert.equal(cross.chair.ok, true)
+  assert.equal(cross.stroller.ok, false)
+  assert.deepEqual(cross.stroller.reasons, ['보행로 폭 80cm (90cm 미만)'])
+  assert.deepEqual(crossCheck([roads[5], roads[5]]).chair.reasons, ['계단 있음'])
+})
+
+test('score breakdown adds up to the path score and card counts follow crossCheck', () => {
+  const design = setup({ ...block(stairs), action: 'charge', extra: '80' })
+  design.terms.push({ factor: 'slope', weight: '2' })
+  const result = analyze(roads, design)
+  for (const summary of [result.base!, result.student!]) {
+    const parts = breakdown(roads.filter(r => summary.ids.includes(r.id)), design)
+    assert.deepEqual(parts.map(p => p.label), ['이동거리', '경사 부담', '추가 규칙'])
+    assert.ok(Math.abs(parts.reduce((s, p) => s + p.points, 0) - summary.score) < 1e-9)
+  }
+  const base = breakdown(roads.filter(r => result.base!.ids.includes(r.id)), design)
+  assert.equal(base[0].points, 300)
+  assert.equal(base[2].points, 80)
+  assert.equal(passableCards(roads, 10, 8), 2)
+  const steps = roads.find(r => r.id === '6-7')!
+  assert.equal(passableCards([steps], 6, 7), 0)
+  assert.equal(passableCards([steps, preview(steps, 'ramp')!.road], 6, 7), 2)
 })

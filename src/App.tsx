@@ -8,7 +8,7 @@ import { Activity, Written, type DialogName } from './Activity.tsx'
 import { CityMap } from './CityMap.tsx'
 import { Preview } from './Designer.tsx'
 import { Comparison, HistoryView, Status } from './Results.tsx'
-import { contextFor, demoAgent, introductions, type Agent } from './agent.ts'
+import { contextFor, demoAgent, introductions, surveyPrompt, type Agent } from './agent.ts'
 import { budget, buildCity, type Change } from './city.ts'
 import { format, shortest } from './engine.ts'
 import {
@@ -73,7 +73,7 @@ function Coach({ session, label, post, close, history }: {
         <p>{introductions[0]}</p>
       </div>
       <div className="tip"><Lightbulb size={18}/><div><b>탐색 팁</b>
-        <p>지도에서 도로를 클릭하면 거리, 경사도, 계단 등 상세 정보를 확인할 수 있어요.</p>
+        <p>지금 지도는 길찾기 앱처럼 도로 이름과 거리만 보여 줘요. 02 단계에서 현장 조사를 하면 경사도, 계단 같은 정보가 나타나요.</p>
       </div></div>
       {messages.map((m, i) => <p className={`bubble ${m.role}`} key={i}>{m.text}</p>)}
     </div>
@@ -100,7 +100,7 @@ function Metrics({ session: s, distance }: { session: Session; distance?: number
   const summary = result?.student
   const unit = (n: number | null | undefined, suffix: string) => n == null ? '—' : <>{format(n)} <span>{suffix}</span></>
   const cells = [
-    { label: '일반 최단거리', icon: Route, value: unit(distance, 'm'), color: 'blue' },
+    { label: '길찾기 앱 경로', icon: Route, value: unit(distance, 'm'), color: 'blue' },
     { label: s.changes.length ? '개선 후 설계 경로' : '학생 설계 경로', icon: GitFork, value: unit(summary?.distance, 'm'), color: 'purple' },
     { label: '추가 이동거리', icon: ArrowLeftRight, value: unit(summary?.extra, 'm'), color: 'teal' },
     { label: '거리 증가율', icon: TrendingUp, value: unit(summary?.rate, '%'), color: 'orange' },
@@ -144,10 +144,12 @@ function Help() {
     <p>SDG 11.2 대중교통 접근성을 주제로 가상 도시 한빛시의 이동 환경을 탐구합니다.</p>
     <ol>{steps.map((name, i) => <li key={name}><b>0{i + 1} {name}</b> · {introductions[i]}</li>)}</ol>
     <h3>지도와 그래프</h3>
-    <p>도로를 클릭하거나 Tab으로 이동해 Enter로 선택합니다. 확대 후 드래그해 지도를 이동하세요. 그래프의 알파벳은 장소 ID, m는 실제 거리, 점은 설정한 구간 비용입니다. ‘제외’는 통행 불가 규칙이 적용된 구간입니다. 아래 범례로 겹친 경로를 개별 표시할 수 있습니다.</p>
+    <p>도로를 클릭하거나 Tab으로 이동해 Enter로 선택합니다. 확대 후 드래그해 지도를 이동하세요. 처음 지도는 길찾기 앱처럼 거리 정보만 보여 줍니다. 02 단계의 ‘현장 조사하기’ 후에 시설과 도로 속성이 표시되며, 경로 계산에 쓰는 데이터는 조사 전후가 같습니다. 그래프의 알파벳은 장소 ID, m는 실제 거리, 점은 설정한 구간 비용입니다. ‘제외’는 통행 불가 규칙이 적용된 구간입니다. 아래 범례로 겹친 경로를 개별 표시할 수 있습니다.</p>
     <h3>실험과 기록</h3>
     <p>학생 설계 규칙과 이동자 카드 검증은 별개입니다. 규칙이나 이동 구간을 변경하면 현재 결과가 해제됩니다. 시설 개선은 실행·취소할 때마다 같은 알고리즘으로 다시 계산해 기록합니다. 개선 상태는 다른 단계에서도 유지됩니다.</p>
     <p>코치는 규칙에 따라 질문하며 자유 입력의 의미를 분석하지 않습니다. 대화는 현재 탭에만 저장됩니다. 개인정보를 입력하지 마세요. 탭을 닫거나 전체 초기화하면 기록이 삭제됩니다.</p>
+    <h3>알고리즘과 편향</h3>
+    <p>알고리즘은 설계자가 고른 데이터와 기준을 따릅니다. 누구를 기준으로 했는지, 어떤 정보가 빠졌는지 확인해 보세요.</p>
     <h3>교과 성취기준</h3>
     <p>정보 [12정03-01] 문제 분해와 모델링<br/>통합사회 [10통사1-05-03] 지역의 공간 변화와 지역사회 개선</p>
   </div>
@@ -226,8 +228,9 @@ export default function App({ agent = demoAgent }: { agent?: Agent }) {
     <main key={epoch}>
       <div className="workspace">
         {left && <Activity session={s} city={city} selected={selected} distance={distance} update={update}
+          survey={() => update({ surveyed: true, messages: [...s.messages, { role: 'coach', text: surveyPrompt }] })}
           edit={p => { selectRoad(null); update(configure(s, p)) }} open={open} go={go} run={run} close={() => setLeft(false)}/>}
-        <CityMap city={city} changes={s.changes} setup={s.setup} current={current} selected={selected} improving={s.stage === 4}
+        <CityMap city={city} changes={s.changes} setup={s.setup} current={current} selected={selected} improving={s.stage === 4} surveyed={s.surveyed}
           select={id => { selectRoad(id); if (s.stage === 4 && id) openLeft() }}
           openLeft={!left ? openLeft : undefined}
           openRight={!right ? () => { setRight(true); if (window.innerWidth < 1100) setLeft(false) } : undefined}/>

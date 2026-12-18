@@ -1,6 +1,6 @@
 import { useRef, useState, type PointerEvent } from 'react'
 import {
-  ArrowUpRight, Check, ChevronDown, Elevator, House, Layers, LocateFixed, Map as MapIcon,
+  ArrowUpRight, Check, ChevronDown, Elevator, House, Info, Layers, LocateFixed, Map as MapIcon,
   Minus, Network, PanelLeftOpen, PanelRightOpen, Plus, StairsArrowUpRight, TrainFront,
   TriangleAlert, X,
 } from 'lucide-react'
@@ -10,7 +10,7 @@ import { evaluate, format, shortest, travelers, validate, violations, type Setup
 import type { Experiment } from './session.ts'
 
 const layers = [
-  { title: '일반 최단거리', color: '#2563eb' },
+  { title: '길찾기 앱 경로', color: '#2563eb' },
   { title: '학생 설계 경로', color: '#883ee8' },
   { title: '통행 불가', color: '#dc2626' },
   { title: '개선 후 경로', color: '#16a34a' },
@@ -78,20 +78,22 @@ function Pin({ id, origin }: { id: number; origin?: boolean }) {
   </g>
 }
 
-export function RoadDetails({ road: r, setup }: { road: Road; setup: Setup }) {
+export function RoadDetails({ road: r, setup, surveyed = true }: { road: Road; setup: Setup; surveyed?: boolean }) {
   const reasons = violations(r, setup.traveler)
   const endpoint = (id: number) => `${String.fromCharCode(65 + id)} ${places[id].name}`
   const data = [['거리', `${r.distance}m`], ['경사도', `${r.slope}%`], ['계단', r.stairs ? '있음' : '없음'],
     ['승강기', { none: '없음', broken: '고장', working: '작동' }[r.lift]], ['보도 턱', `${r.curb}cm`],
     ['보행로 폭', `${r.width}cm`], ['횡단보도', r.crossings ? `${r.crossings}곳` : '없음'], ['신호 대기', `${r.wait}초`]]
+      .map(([key, value]) => [key, surveyed || key === '거리' ? value : '현장 조사 전'])
   return <div className="road-info">
     <h3>{r.name}</h3>
     <p className="hint">{endpoint(r.from)} ↔ {endpoint(r.to)}</p>
     <dl>{data.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+    {!surveyed ? <div className="notice"><Info/><span>통행 가능 여부 · 현장 조사 전</span></div> :
     <div className={reasons.length ? 'notice bad' : 'notice good'}>
       {reasons.length ? <TriangleAlert/> : <Check/>}
       <span>{travelers[setup.traveler].name} · {reasons.length ? `통행 불가: ${reasons.join(', ')}` : '필수 조건 충족 · 통행 가능'}</span>
-    </div>
+    </div>}
   </div>
 }
 
@@ -102,7 +104,7 @@ function Legend({ index, before }: { index: number; before: boolean }) {
 }
 
 type Props = {
-  city: Road[]; changes: Change[]; setup: Setup; current?: Experiment; selected?: Road; improving: boolean
+  city: Road[]; changes: Change[]; setup: Setup; current?: Experiment; selected?: Road; improving: boolean; surveyed: boolean
   select: (id: string | null) => void; openLeft?: () => void; openRight?: () => void
 }
 
@@ -115,7 +117,7 @@ function edgeLabel(road: Road, setup: Setup, valid: boolean) {
 }
 
 const originView = { zoom: 1, x: 0, y: 0 }
-export function CityMap({ city, changes, setup, current, selected, improving, select, openLeft, openRight }: Props) {
+export function CityMap({ city, changes, setup, current, selected, improving, surveyed, select, openLeft, openRight }: Props) {
   const [graph, setGraph] = useState(false)
   const [show, setShow] = useState([true, true, true, true])
   const [menu, setMenu] = useState(false)
@@ -163,7 +165,7 @@ export function CityMap({ city, changes, setup, current, selected, improving, se
         <g transform={`translate(${400 + view.x} ${284 + view.y}) scale(${view.zoom}) translate(-400 -284)`}>
           <g pointerEvents="none" opacity={graph ? .28 : 1}>
             <CityArt/>
-            {!graph && city.map(r => <Markings key={r.id} road={r}/>)}
+            {!graph && surveyed && city.map(r => <Markings key={r.id} road={r}/>)}
             {!graph && <Landmarks from={setup.from} to={setup.to}/>}
           </g>
           {city.map(r => {
@@ -174,7 +176,7 @@ export function CityMap({ city, changes, setup, current, selected, improving, se
               <title>{r.name} · {r.distance}m</title>
               <path d={line} stroke={selected?.id === r.id ? '#93c5fd' : 'transparent'} strokeWidth={r.id.endsWith('-ramp') ? 13 : 21} fill="none" strokeLinecap="round"/>
               {graph && <path d={line} stroke="#94a3b8" strokeWidth="3" fill="none"/>}
-              {!graph && <Facility road={r} improved={r.id.endsWith('-ramp') || changes.some(c => c.roadId === r.id && c.kind !== 'ramp')}/>}
+              {!graph && surveyed && <Facility road={r} improved={r.id.endsWith('-ramp') || changes.some(c => c.roadId === r.id && c.kind !== 'ramp')}/>}
             </g>
           })}
           <g pointerEvents="none">
@@ -227,6 +229,7 @@ export function CityMap({ city, changes, setup, current, selected, improving, se
         </div>
         {openRight && <button className="floating icon-btn" aria-label="코치 열기" onClick={openRight}><PanelRightOpen/></button>}
       </div>
+      {!surveyed && <p className="floating survey-badge"><Info/>길찾기 앱 보기 · 거리 정보만 표시</p>}
       <div className="zoom">
         <div className="floating">
           <button aria-label="확대" onClick={() => zoom(.5)} disabled={view.zoom >= 3.5}><Plus/></button>
@@ -236,7 +239,7 @@ export function CityMap({ city, changes, setup, current, selected, improving, se
       </div>
       {selected && !improving && <section className="floating road-popup">
         <button className="icon-btn" aria-label="상세 닫기" onClick={() => select(null)}><X/></button>
-        <RoadDetails road={selected} setup={setup}/>
+        <RoadDetails road={selected} setup={setup} surveyed={surveyed}/>
       </section>}
     </div>
     <div className="legend">

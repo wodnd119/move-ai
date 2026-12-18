@@ -1,5 +1,5 @@
-import { budget, buildCity, destination, roads, start, type Change } from './city.ts'
-import { analyze, type Result, type Setup } from './engine.ts'
+import { budget, buildCity, destination, roads, start, type Change, type Road } from './city.ts'
+import { analyze, crossCheck, type Result, type Setup } from './engine.ts'
 
 export const steps = ['도시 탐색', '이동 조건', '알고리즘 설계', '결과 검증', '도시 개선', '탐구 성찰']
 export const inquiryFields = [
@@ -8,6 +8,7 @@ export const inquiryFields = [
 export const reflectionFields = [
   '처음 발견한 문제는 무엇인가?', '어떤 판단 기준을 사용했는가?', '실험을 통해 무엇을 수정했는가?',
   '이동거리 격차의 원인은 무엇인가?', '실제 우리 지역에 적용한다면 어떤 개선이 필요한가?',
+  '중립적인 알고리즘은 존재할까? 내 알고리즘은 누구를 기준으로 만들었나?',
 ]
 
 export type Experiment = {
@@ -30,6 +31,7 @@ export type Session = {
   history: Experiment[]
   current: number | null
   messages: Message[]
+  surveyed: boolean
 }
 
 export function initial(): Session {
@@ -37,7 +39,7 @@ export function initial(): Session {
     stage: 0,
     setup: { from: start, to: destination, traveler: 'chair', rules: [], terms: [{ factor: 'distance', weight: '1' }] },
     inquiry: inquiryFields.map(() => ''), rationale: '', reflection: reflectionFields.map(() => ''),
-    changes: [], history: [], current: null, messages: [],
+    changes: [], history: [], current: null, messages: [], surveyed: false,
   }
 }
 export function configure(s: Session, setup: Partial<Setup>): Session {
@@ -51,12 +53,32 @@ export function experiment(s: Session, changes: Change[]): Experiment {
   })
 }
 
+// Older saves may predate newer fields; fill them with defaults instead of failing.
+const fit = (values: unknown, fields: string[]) =>
+  fields.map((_, i) => Array.isArray(values) && typeof values[i] === 'string' ? values[i] : '')
+function backfill(result: Result | null, city: Road[]) {
+  for (const summary of [result?.base, result?.student]) {
+    if (summary && !summary.cross) {
+      summary.cross = crossCheck(summary.ids.flatMap(id => city.filter(r => r.id === id)))
+    }
+  }
+}
+function normalize(s: Session): Session {
+  const history = Array.isArray(s.history) ? s.history : []
+  for (const e of history) {
+    backfill(e.result, buildCity(e.changes))
+    backfill(e.before, roads)
+  }
+  const surveyed = typeof s.surveyed === 'boolean' ? s.surveyed : history.length > 0
+  return { ...s, history, surveyed, inquiry: fit(s.inquiry, inquiryFields), reflection: fit(s.reflection, reflectionFields) }
+}
+
 const key = 'move-ai.v1'
 export function loadSession() {
   try {
     const raw = sessionStorage.getItem(key)
     if (raw) {
-      const s: Session = JSON.parse(raw)
+      const s = normalize(JSON.parse(raw))
       buildCity(s.changes)
       if (!steps[s.stage] || !Array.isArray(s.history) || !Array.isArray(s.setup.rules)) throw new Error('저장 형식 오류')
       return { session: s, error: '' }

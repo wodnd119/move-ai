@@ -25,6 +25,19 @@ export function violations(r: Road, traveler: Traveler) {
   return reasons
 }
 
+export const walkers = ['walker', 'chair', 'stroller'] as const
+export const walkerNames = { walker: '일반 보행자', chair: '휠체어 이용자', stroller: '유아차 동반 보호자' }
+export type Check = { ok: boolean; reasons: string[] }
+export type Cross = Record<typeof walkers[number], Check>
+// Checks one path against every traveler card; the walker has no required conditions.
+export function crossCheck(edges: Road[]): Cross {
+  const check = (traveler: Traveler) => {
+    const reasons = [...new Set(edges.flatMap(r => violations(r, traveler)))]
+    return { ok: !reasons.length, reasons }
+  }
+  return { walker: { ok: true, reasons: [] }, chair: check('chair'), stroller: check('stroller') }
+}
+
 export const variables = {
   distance: '이동거리(m)', slope: '경사도(%)', stairs: '계단 여부',
   lift: '엘리베이터 작동', width: '보행로 폭(cm)', curb: '보도 턱(cm)',
@@ -93,19 +106,17 @@ function matches(r: Road, c: Condition) {
   }
 }
 
+const termScore = (r: Road, t: Term) => (t.factor === 'slope' ? r.distance * r.slope / 100 : r[t.factor]) * Number(t.weight)
+const hits = (r: Road, rule: Rule) => rule.conditions.reduce((left, c, index) => {
+  if (!index) return matches(r, c)
+  return c.join === 'AND' ? left && matches(r, c) : left || matches(r, c)
+}, false)
+
 export function evaluate(r: Road, design: Design) {
-  let score = design.terms.reduce((sum, t) => {
-    const units = t.factor === 'slope' ? r.distance * r.slope / 100 : r[t.factor]
-    return sum + units * Number(t.weight)
-  }, 0)
+  let score = design.terms.reduce((sum, t) => sum + termScore(r, t), 0)
   const blockedBy: number[] = []
   design.rules.forEach((rule, i) => {
-    if (!rule.enabled) return
-    const hit = rule.conditions.reduce((left, c, index) => {
-      if (!index) return matches(r, c)
-      return c.join === 'AND' ? left && matches(r, c) : left || matches(r, c)
-    }, false)
-    if (!hit) return
+    if (!rule.enabled || !hits(r, rule)) return
     if (rule.action === 'block') blockedBy.push(i + 1)
     else score += Number(rule.extra)
   })
@@ -113,6 +124,17 @@ export function evaluate(r: Road, design: Design) {
     throw new Error('비용 계산 범위를 벗어났습니다. 가중치와 추가 비용을 확인하세요.')
   }
   return { score, blockedBy }
+}
+
+// Splits a path's burden score into the points each cost term and charge rule contributed.
+export function breakdown(edges: Road[], design: Design) {
+  const parts = new Map<string, number>()
+  const add = (label: string, value: number) => parts.set(label, (parts.get(label) ?? 0) + value)
+  for (const t of design.terms) add(factors[t.factor], edges.reduce((sum, r) => sum + termScore(r, t), 0))
+  const charges = design.rules.filter(rule => rule.enabled && rule.action === 'charge')
+  if (charges.length) add('추가 규칙', edges.reduce((sum, r) =>
+    sum + charges.reduce((s, rule) => s + (hits(r, rule) ? Number(rule.extra) : 0), 0), 0))
+  return [...parts].map(([label, points]) => ({ label, points }))
 }
 
 type Path = { edges: Road[]; distance: number; cost: number }
@@ -144,6 +166,13 @@ export function dijkstra(city: Road[], from: number, to: number, cost: (r: Road)
   }
 }
 export const shortest = (city: Road[], from: number, to: number) => dijkstra(city, from, to, r => r.distance)
+// Number of traveler cards (max 2) that have at least one path meeting all of their required conditions.
+export function passableCards(city: Road[], from: number, to: number) {
+  return (['chair', 'stroller'] as const).filter(card => {
+    const path = dijkstra(city, from, to, r => crossCheck([r])[card].ok ? r.distance : null)
+    return !!path && crossCheck(path.edges)[card].ok
+  }).length
+}
 export type Setup = Design & { from: number; to: number; traveler: Traveler }
 
 export function analyze(city: Road[], setup: Setup) {
@@ -174,6 +203,7 @@ export function analyze(city: Road[], setup: Setup) {
       slope: Math.max(0, ...edges.map(r => r.slope)),
       crossings: edges.reduce((s, r) => s + r.crossings, 0),
       wait: edges.reduce((s, r) => s + r.wait, 0),
+      cross: crossCheck(edges),
     }
   }
   const student = summarize(chosen)
