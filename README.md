@@ -39,7 +39,7 @@ npm run dev -- --host 127.0.0.1
 
 기본 코치는 규칙 기반이며 외부로 아무것도 보내지 않습니다. 생성형 AI 코치를 쓰려면 교사(성인) 계정으로 Groq API 키를 발급하고, `worker/README.md`의 순서대로 Cloudflare Worker 중계 서버를 만듭니다. **API 키는 Worker의 Secret에만 저장하며 저장소나 프런트엔드 코드에 넣지 않습니다.**
 
-- 배포: 저장소 Settings → Secrets and variables → Actions → Variables에 `VITE_COACH_URL`(Worker 주소)을 추가하고 Actions를 다시 실행합니다.
+- 배포: Worker 주소는 `.env.production`의 `VITE_COACH_URL`에 있습니다. 저장소 Settings → Secrets and variables → Actions → Variables에 같은 이름의 변수를 넣으면 그 값이 우선합니다.
 - 로컬: `VITE_COACH_URL=https://...workers.dev npm run dev`
 - 주소가 설정되면 코치 패널에 'AI 코치 사용' 선택 상자가 나타나며 기본값은 꺼짐입니다. 켜면 학생이 입력한 글(잘라서)과 실험 요약이 Groq로 전송된다는 안내가 표시됩니다.
 - 중계 서버가 시스템 프롬프트로 역할을 제한하고, 앱은 응답이 짧은 한국어 질문인지, 정답·경로·가치 판단 표현이 없는지 다시 검사합니다. 실패하거나 조건에 맞지 않으면 규칙 기반 질문으로 대신하고 그 사실을 표시합니다.

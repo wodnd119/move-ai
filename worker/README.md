@@ -21,9 +21,9 @@ API 키를 브라우저에 넣으면 누구나 볼 수 있으므로, 키는 이 
 
 ## 4. 주소 연결
 1. Worker 주소를 복사합니다. 예: `https://move-ai-coach.내아이디.workers.dev`
-2. GitHub 저장소 → Settings → Secrets and variables → Actions → **Variables** 탭 → New repository variable
-   - Name: `VITE_COACH_URL`, Value: Worker 주소
-3. Actions 탭에서 최근 배포를 **Re-run** 하면 코치 패널에 'AI 코치 사용'이 나타납니다.
+2. 저장소의 `.env.production`에서 `VITE_COACH_URL=`을 Worker 주소로 바꿔 커밋합니다.
+   (또는 GitHub 저장소 → Settings → Secrets and variables → Actions → **Variables**에 `VITE_COACH_URL`을 추가하고 배포를 다시 실행합니다. 이 값이 우선합니다.)
+3. 배포가 끝나면 코치 패널에 'AI 코치 사용'이 나타납니다.
 
 Worker 주소는 비밀이 아니지만 키는 비밀입니다. 키가 노출되면 Groq 콘솔에서 즉시 삭제하고 새로 발급하세요.
 무료 한도를 넘으면 Groq가 요청을 거절하고, 앱은 자동으로 규칙 기반 코치로 대신합니다(요금 청구 없음).

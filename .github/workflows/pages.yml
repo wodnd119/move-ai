@@ -28,10 +28,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run build
+      # A VITE_COACH_URL repository variable, if set, overrides .env.production.
+      - run: |
+          if [ -n "$COACH_URL" ]; then export VITE_COACH_URL="$COACH_URL"; fi
+          npm run build
         env:
-          # Public relay address (not a secret). Leave unset to use the rule-based coach only.
-          VITE_COACH_URL: ${{ vars.VITE_COACH_URL }}
+          COACH_URL: ${{ vars.VITE_COACH_URL }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
