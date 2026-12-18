@@ -1,5 +1,5 @@
 import type { Design, Result, Traveler, Variable } from './engine.ts'
-import type { Experiment, Session } from './session.ts'
+import type { Experiment, Message, Session } from './session.ts'
 
 export type AgentContext = Design & {
   stage: number
@@ -10,11 +10,13 @@ export type AgentContext = Design & {
   previous: Experiment[]
   rationale: string
   improved: boolean
+  messages?: Message[]
   message?: string
 }
+export type Reply = { text: string; source: 'ai' | 'rule' }
 export interface Agent {
   label: string
-  prompt(context: AgentContext): string | Promise<string>
+  prompt(context: AgentContext): string | Reply | Promise<string | Reply>
 }
 
 export function contextFor(s: Session, message?: string): AgentContext {
@@ -27,7 +29,7 @@ export function contextFor(s: Session, message?: string): AgentContext {
       ...terms.filter(t => Number(t.weight) > 0).map(t => t.factor),
     ])],
     result: current?.result ?? null, previous: s.history.filter(item => item !== current),
-    improved: !!current?.changes.length, rationale: s.rationale, message,
+    improved: !!current?.changes.length, rationale: s.rationale, messages: s.messages, message,
   }
 }
 

@@ -20,7 +20,8 @@ export type Experiment = {
   result: Result
   before: Result | null
 }
-export type Message = { role: 'coach' | 'student'; text: string }
+// source: who wrote a coach message; 'fallback' means the AI failed and a rule-based question was used.
+export type Message = { role: 'coach' | 'student'; text: string; source?: 'ai' | 'rule' | 'fallback' }
 export type Session = {
   stage: number
   setup: Setup
@@ -32,6 +33,7 @@ export type Session = {
   current: number | null
   messages: Message[]
   surveyed: boolean
+  aiCoach: boolean
 }
 
 export function initial(): Session {
@@ -39,7 +41,7 @@ export function initial(): Session {
     stage: 0,
     setup: { from: start, to: destination, traveler: 'chair', rules: [], terms: [{ factor: 'distance', weight: '1' }] },
     inquiry: inquiryFields.map(() => ''), rationale: '', reflection: reflectionFields.map(() => ''),
-    changes: [], history: [], current: null, messages: [], surveyed: false,
+    changes: [], history: [], current: null, messages: [], surveyed: false, aiCoach: false,
   }
 }
 export function configure(s: Session, setup: Partial<Setup>): Session {
@@ -70,7 +72,7 @@ function normalize(s: Session): Session {
     backfill(e.before, roads)
   }
   const surveyed = typeof s.surveyed === 'boolean' ? s.surveyed : history.length > 0
-  return { ...s, history, surveyed, inquiry: fit(s.inquiry, inquiryFields), reflection: fit(s.reflection, reflectionFields) }
+  return { ...s, history, surveyed, aiCoach: s.aiCoach === true, inquiry: fit(s.inquiry, inquiryFields), reflection: fit(s.reflection, reflectionFields) }
 }
 
 const key = 'move-ai.v1'

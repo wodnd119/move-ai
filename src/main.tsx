@@ -4,6 +4,10 @@ import 'pretendard/dist/web/variable/pretendardvariable.css'
 import './style.css'
 import App from './App.tsx'
 import { saveSession } from './session.ts'
+import { remoteAgent } from './llmAgent.ts'
+
+// The relay URL is public; the API key stays on the relay server.
+const coachUrl = import.meta.env.VITE_COACH_URL?.trim()
 
 class AppBoundary extends Component<{ children: ReactNode }> {
   state = { failed: false, storageError: false }
@@ -26,4 +30,4 @@ class AppBoundary extends Component<{ children: ReactNode }> {
   }
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><AppBoundary><App/></AppBoundary></StrictMode>)
+createRoot(document.getElementById('root')!).render(<StrictMode><AppBoundary><App remote={coachUrl ? remoteAgent(coachUrl) : undefined}/></AppBoundary></StrictMode>)
