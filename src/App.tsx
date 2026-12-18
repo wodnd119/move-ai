@@ -69,12 +69,12 @@ function Coach({ session, label, post, close, history, ai, thinking }: {
     <div className="row coach-heading">
       <div className="bot"><Bot size={25}/></div>
       <div><h2>탐구 코치</h2><span className="mode"><i/>{label}</span></div>
-      <button aria-label="코치 접기" className="icon-btn ml-auto" onClick={close}><PanelRightClose/></button>
+      {ai.available && <label className="ai-switch ml-auto" title="AI 코치 사용">
+        <input type="checkbox" role="switch" checked={ai.on} aria-describedby="coach-privacy" onChange={e => ai.toggle(e.target.checked)}/>
+        <span aria-hidden="true"/>AI
+      </label>}
+      <button aria-label="코치 접기" className={`icon-btn${ai.available ? '' : ' ml-auto'}`} onClick={close}><PanelRightClose/></button>
     </div>
-    {ai.available && <label className="ai-switch">
-      <input type="checkbox" checked={ai.on} onChange={e => ai.toggle(e.target.checked)}/>
-      <span><b>AI 코치 사용</b>사람이 아닌 AI가 질문을 만듭니다. 입력한 글과 실험 요약이 외부 AI 서비스(Groq)로 전송됩니다.</span>
-    </label>}
     <div className="chat" ref={chat} aria-live="polite">
       <div className="bubble">
         <strong>한빛시에 오신 것을 환영해요!</strong>
@@ -98,7 +98,9 @@ function Coach({ session, label, post, close, history, ai, thinking }: {
           }}/>
         <button className="send" disabled={!draft.trim()} aria-label="보내기" onClick={() => send(draft)}><SendHorizontal size={17}/></button>
       </div>
-      <div className="privacy"><LockKeyhole size={13}/>{ai.on ? '이름, 학교, 연락처 등 개인정보를 입력하지 마세요. 글이 AI로 전송됩니다.' : '개인정보를 입력하지 마세요.'}</div>
+      <div className="privacy" id="coach-privacy"><LockKeyhole size={13}/>{!ai.available ? '개인정보를 입력하지 마세요.' : ai.on
+        ? '사람이 아닌 AI가 질문합니다. 입력한 글과 실험 요약이 Groq로 전송되니 개인정보를 쓰지 마세요.'
+        : 'AI를 켜면 입력한 글과 실험 요약이 Groq로 전송됩니다. 개인정보를 쓰지 마세요.'}</div>
     </div>
     <button className="history-button" onClick={history}><History size={18}/>탐구 이력
       <span className="ml-auto">실험 {session.history.length}회</span><ChevronRight size={16}/></button>
@@ -261,7 +263,7 @@ export default function App({ agent = demoAgent, remote }: { agent?: Agent; remo
           select={id => { selectRoad(id); if (s.stage === 4 && id) openLeft() }}
           openLeft={!left ? openLeft : undefined}
           openRight={!right ? () => { setRight(true); if (window.innerWidth < 1100) setLeft(false) } : undefined}/>
-        {right && <Coach session={s} label={active.label} thinking={thinking}
+        {right && <Coach session={s} label={remote && !s.aiCoach ? '규칙 기반 코치' : active.label} thinking={thinking}
           ai={{ available: !!remote, on: s.aiCoach, toggle: on => update({ aiCoach: on }) }} close={() => setRight(false)} history={() => open('history')} post={askCoach}/>}
       </div>
       <Metrics session={s} distance={distance}/>
